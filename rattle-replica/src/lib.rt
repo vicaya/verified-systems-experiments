@@ -1,0 +1,82 @@
+//! The verified core of a replicated log: no IO, no async, no clocks. Everything the outside world does
+//! arrives as an `Event`. A port of verus-tokio-demo/src/replica.rs.
+
+#![targets("x86_64-linux")]
+
+use core::marker::Model;
+
+#[derive(Drop)]
+pub enum Event {
+    /// A client asks to append a value.
+    Append { value: u64 },
+    /// The disk reports that the first `len` entries are synced.
+    Synced { len: usize },
+}
+
+#[derive(Drop)]
+pub enum Action {
+    Nothing,
+    /// Write this entry, then report `Synced { len: index + 1 }`.
+    Persist { index: usize, value: u64 },
+    /// Tell clients that the first `len` entries are durable.
+    Ack { len: usize },
+}
+
+/// The fields are private, so only `recover` and `step` make or change a `Replica`, and each value that
+/// proved code holds meets `wf`.
+#[derive(Drop)]
+pub struct Replica {
+    log: Vec<u64>,
+    durable: usize,
+    ghost wf: { durable ≤ length log },
+}
+
+impl Model for Replica {
+    ghost Value = { specs.State };
+    ghost Replica = { λ log durable. specs.state log durable };
+}
+
+impl Replica {
+    /// Restarts from entries that are already on disk and synced.
+    #[total]
+    pub fn recover(log: Vec<u64>) -> Replica
+        ensures wf { specs.Wf result }
+        ensures logged { result.log ≡ log }
+        ensures all_durable { result.durable ≡ length log }
+    {
+        let durable = log.len();
+        Replica { log, durable }
+    }
+
+    /// Accepts any event in any order, since the async code that calls this is unverified.
+    #[total]
+    pub fn step(&mut self, event: Event) -> Action
+        ensures wf { specs.Wf self.new }
+        // entries are never lost or rewritten, and durability never goes back
+        ensures prefix { specs.IsPrefix self.old.log self.new.log }
+        ensures grows { (self.old.durable ≤ self.new.durable) × (self.new.durable ≤ length self.new.log) }
+        ensures acts { specs.Acts event self.old self.new result }
+    {
+        match event {
+            Event::Append { value } => {
+                if self.log.len() == usize::MAX {
+                    return Action::Nothing;
+                }
+                let index = self.log.len();
+                self.log.push(value);
+                Action::Persist { index, value }
+            }
+            Event::Synced { len } => {
+                // stale, duplicated or impossible completions are ignored
+                if len <= self.durable || len > self.log.len() {
+                    return Action::Nothing;
+                }
+                self.durable = len;
+                Action::Ack { len }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,42 @@
+-- What the contracts of recover and step say, as replica.rs's spec functions did.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.replica.types use Ack, Action, Append, Event, Nothing, Persist, Synced
+
+-- What other crates see of a Replica: its log and how much of it is durable.
+pub record State : Type 0 where
+  pub log : List ℕ
+  pub durable : ℕ
+
+abbrev pub state : List ℕ → ℕ → State
+state log durable = record { log = log; durable = durable }
+
+-- replica.rs's wf
+abbrev pub Wf : State → Type 0
+Wf s = s.durable ≤ length s.log
+
+-- Seq::is_prefix_of
+abbrev pub IsPrefix : List ℕ → List ℕ → Type 0
+IsPrefix xs ys = (rest : List ℕ) × (ys ≡ xs ++ rest)
+
+-- When step may do nothing: the log is full (its length is usize::MAX), or the sync report is stale,
+-- duplicated or beyond the log.
+abbrev pub Ignorable : Event → State → Type 0
+Ignorable (Append _) old = length old.log ≡ 2 ^ 64 - 1
+Ignorable (Synced len) old = (len ≤ old.durable) ⊎ (length old.log < len)
+
+-- The match on the action in step's ensures
+abbrev pub Acts : Event → State → State → Action → Type 0
+Acts event old new Nothing =
+    (new.log ≡ old.log) × (new.durable ≡ old.durable) × Ignorable event old
+Acts event old new (Persist index value) =
+    (event ≡ Append value) × (index ≡ length old.log) × (new.log ≡ old.log ++ [ value ])
+    × (new.durable ≡ old.durable)
+Acts event old new (Ack len) = (event ≡ Synced len) × (len ≡ new.durable) × (new.log ≡ old.log)

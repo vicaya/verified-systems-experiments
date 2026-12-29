@@ -1,0 +1,29 @@
+//! Proved from the public contracts of `Replica` alone, which show neither its fields nor its code.
+
+#![targets("x86_64-linux")]
+
+use replica::{Action, Event, Replica};
+
+/// After one append to an empty log, no sync report can make the replica acknowledge more than one entry.
+#[total]
+fn acknowledges_too_much(value: u64, len: usize) -> bool
+    ensures { result ≡ false }
+{
+    let mut replica = Replica::recover(Vec::new());
+    replica.step(Event::Append { value });
+    match replica.step(Event::Synced { len }) {
+        Action::Ack { len } => 1 < len,
+        Action::Persist { index: _, value: _ } => true,
+        Action::Nothing => false,
+    }
+}
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    if acknowledges_too_much(7, 1) || acknowledges_too_much(7, 5) {
+        return 1;
+    }
+    0
+}

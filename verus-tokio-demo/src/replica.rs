@@ -55,9 +55,16 @@ impl Replica {
             old(self).log().is_prefix_of(final(self).log()),
             old(self).durable() <= final(self).durable() <= final(self).log().len(),
             match action {
-                Action::Nothing => final(self).log() == old(self).log(),
+                // only a full log, or a sync report that is stale or impossible, may be ignored
+                Action::Nothing => final(self).log() == old(self).log()
+                    && final(self).durable() == old(self).durable()
+                    && match event {
+                        Event::Append { .. } => old(self).log().len() == usize::MAX,
+                        Event::Synced { len } => len <= old(self).durable() || len > old(self).log().len(),
+                    },
                 Action::Persist { index, value } => event == (Event::Append { value })
                     && index == old(self).log().len()
+                    && final(self).durable() == old(self).durable()
                     && final(self).log() == old(self).log().push(value),
                 // an ack is only sent for what the disk has confirmed
                 Action::Ack { len } => event == (Event::Synced { len })
